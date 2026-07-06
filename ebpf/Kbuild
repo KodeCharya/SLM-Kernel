@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Kbuild - eBPF build configuration for SLM telemetry programs
+#
+# This file is processed by the kernel build system (or clang/llvm) to compile
+# the eBPF telemetry programs into BPF bytecode.
+#
+# Requirements:
+# - clang >= 10.0 with BPF support
+# - llvm with BPF target (llc)
+# - bpftool for skeleton generation
+#
+# Build targets:
+#   make -f Kbuild             # Build BPF objects
+#   make -f Kbuild skeleton    # Generate BPF skeleton header
+#   make -f Kbuild load        # Load programs (requires root)
+#   make -f Kbuild unload      # Unload programs
+#
+
+# Clang configuration
+CLANG ?= clang
+LLC ?= llvm-objcopy
+PATHS ?= llvm-strip
+
+# Target arch (BPF target is always bpf)
+CLANG_TARGET := bpf
+CLANG_FLAGS := -target $(CLANG_TARGET) -O2 -g
+CLANG_FLAGS += -Wall -Wno-unused-value -Wno-pointer-sign
+CLANG_FLAGS += -Wno-compare-distinct-pointer-types
+CLANG_FLAGS += -D__TARGET_ARCH_$(ARCH)
+
+# Include paths
+INC_FLAGS := -I../kernel_module/include
+INC_FLAGS += -I$(KDIR)/tools/lib/bpf
+INC_FLAGS += -I$(KDIR)/include
+
+# BPF headers
+CLANG_FLAGS += -I$(shell pwd)/headers
+
+# Output directory
+OUT_DIR := output
+BPF_OBJ := $(OUT_DIR)/telemetry.bpf.o
+SKELETON := $(OUT_DIR)/telemetry.skel.h
+
+# Source files
+BPF_SRC := telemetry.bpf.c
+
+# Default target
+.PHONY: all
+all: $(BPF_OBJ)
+	@echo "eBPF programs compiled successfully"
+	@ls -la $(BPF_OBJ)
+
+# Compile BPF programs
+$(OUT_DIR)/%.bpf.o: %.c
+	@mkdir -p $(OUT_DIR)
+	$(CLANG) $(CLANG_FLAGS) $(INC_FLAGS) -c $< -o $@
+	@echo "Compiled: $< -> $@"
+
+# Generate BPF skeleton header
+.PHONY: skeleton
+skeleton: $(BPF_OBJ)
+	bpftool btf dump file $< format c > $(SKELETON)
+	@echo "Skeleton generated: $(SKELETON)"
+
+# Load eBPF programs (requires root and bpftool)
+.PHONY: load
+load:
+	@echo "Loading eBPF programs..."
+	bpftool prog load $(BPF_OBJ) /sys/fs/bpf/slm_telemetry
+	bpftool prog attach /sys/fs/bpf/slm_telemetry <tracepoint|freplace> <target>
+	@echo "eBPF programs loaded"
+
+# Unload eBPF programs
+.PHONY: unload
+unload:
+	@echo "Unloading eBPF programs..."
+	@bpftool prog list | grep slm_telemetry | awk '{print $$1}' | xargs -I{} bpftool prog detach {} 2>/dev/null || true
+	@bpftool prog list | grep slm_telemetry | awk '{print $$1}' | xargs -I{} bpftool prog delete {} 2>/dev/null || true
+	@rm -f /sys/fs/bpf/slm_telemetry 2>/dev/null || true
+	@echo "eBPF programs unloaded"
+
+# Clean
+.PHONY: clean
+clean:
+	rm -rf $(OUT_DIR)
+	rm -f *.o *.skel.h
+	@echo "Clean complete"
+
+# Help
+.PHONY: help
+help:
+	@echo "SLM eBPF Telemetry Build Targets:"
+	@echo "  all       - Compile eBPF programs (default)"
+	@echo "  skeleton  - Generate BPF skeleton header"
+	@echo "  load      - Load eBPF programs (requires root)"
+	@echo "  unload    - Unload eBPF programs"
+	@echo "  clean     - Remove build artifacts"
+	@echo ""
+	@echo "Prerequisites:"
+	@echo "  - clang with BPF target support"
+	@echo "  - bpftool"
+	@echo "  - Kernel headers"
+	@echo ""
+	@echo "Environment Variables:"
+	@echo "  CLANG      - Path to clang compiler"
+	@echo "  KDIR       - Kernel build directory"
+
+# Validate BPF programs (run verifier)
+.PHONY: verify
+verify:
+	bpftool prog load $(BPF_OBJ) /sys/fs/bpf/slm_telemetry_verify
+	bpftool prog dump jited /sys/fs/bpf/slm_telemetry_verify
+	bpftool prog delete /sys/fs/bpf/slm_telemetry_verify

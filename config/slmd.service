@@ -1,0 +1,72 @@
+[Unit]
+Description=SLM Daemon - Autonomic Kernel Management
+Documentation=https://github.com/slm-kernel/slmd
+After=network.target local-fs.target
+Wants=network.target
+
+# Ensure kernel module is loaded
+Requires=k_slm_bridge.ko
+
+[Service]
+Type=simple
+# Run as root for system management capabilities
+User=root
+Group=root
+
+# Working directory
+WorkingDirectory=/opt/slm
+
+# Executable
+ExecStart=/usr/bin/python3 /opt/slm/daemon/slmd.py \
+    --model /var/lib/slm/models/phi-3-mini-q4.gguf \
+    --device cpu \
+    --cpus 8 9 10 11 \
+    --max-latency 10.0
+
+# Restart policy
+Restart=on-failure
+RestartSec=10
+StartLimitBurst=3
+StartLimitIntervalSec=60
+
+# Security hardening
+NoNewPrivileges=false
+# Allow binding to privileged ports if needed
+AmbientCapabilities=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_SYS_RESOURCE CAP_IPC_LOCK
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_SYS_RESOURCE CAP_IPC_LOCK CAP_SYS_NICE
+
+# Sandboxing - minimal for kernel interaction
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/log/slm /var/lib/slm /run/slm
+# Allow access to /dev/slm_telemetry
+DeviceAllow=/dev/slm_telemetry rw
+DevicePolicy=closed
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=4096
+LimitCORE=infinity
+LimitMEMLOCK=infinity
+
+# Environment
+Environment="PYTHONUNBUFFERED=1"
+Environment="SLM_LOG_LEVEL=info"
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=slmd
+SyslogFacility=daemon
+SyslogLevel=warning
+
+# CPU affinity (alternative to cpuset cgroup)
+# CPUAffinity=8-15
+
+# NUMA affinity (if applicable)
+# NUMAPolicy=bind
+# NUMAMask=1
+
+[Install]
+WantedBy=multi-user.target
+Alias=slmd.service

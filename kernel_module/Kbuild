@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Kbuild - Kernel build configuration for SLM kernel modules
+#
+# This file is processed by the kernel build system to compile the SLM
+# kernel modules. It defines the build rules, source files, and flags.
+
+# Module name
+obj-m := k_slm_bridge.o k_slm_reserve.o
+
+# Additional C files (if any)
+k_slm_bridge-objs := k_slm_bridge.o
+k_slm_reserve-objs := k_slm_reserve.o
+
+# Include path
+ccflags-y := -I$(src)/include -I$(src)/../ebpf
+
+# Kernel version (default)
+# Override with: make KDIR=/lib/modules/$(uname -r)/build
+KDIR ?= /lib/modules/$(shell uname -r)/build
+
+# Build directory
+PWD := $(shell pwd)
+
+# Compiler flags
+ccflags-y += -Wall -Wextra -Wno-unused-parameter
+ccflags-y += -DDEBUG -DKBUILD_MODNAME=\"k_slm_bridge\"
+
+# C standard
+ccflags-y += -std=gnu89
+
+# Enable additional warnings
+ccflags-y += -Werror=return-type
+ccflags-y += -Werror=incompatible-pointer-types
+
+# Disable specific warnings that may occur with kernel headers
+ccflags-y += -Wno-packed-not-aligned
+
+# Module-specific definitions
+ccflags-$(CONFIG_SLM_TELEMETRY) += -DCONFIG_SLM_TELEMETRY
+
+# Export symbols for external modules
+EXPORT_SYMBOL_GPL(slm_ringbuf_reserve)
+EXPORT_SYMBOL_GPL(slm_ringbuf_commit)
+EXPORT_SYMBOL_GPL(slm_ringbuf_discard)
+EXPORT_SYMBOL_GPL(slm_emit_event)
+
+# Quiet build
+KBUILD_VERBOSE ?= 0
+ifeq ($(KBUILD_VERBOSE),0)
+Q := @
+endif
+
+# Default target
+all:
+	@echo "Building SLM Kernel Modules..."
+	$(Q)make -C $(KDIR) M=$(PWD) modules $(if $(KBUILD_EXTMOD),KBUILD_EXTMOD=$(KBUILD_EXTMOD))
+	@echo "Build complete."
+
+clean:
+	@echo "Cleaning SLM Kernel Modules..."
+	$(Q)make -C $(KDIR) M=$(PWD) clean
+	$(Q)rm -f *.o *.ko *.mod.c *.mod *.order *.symvers .*.cmd
+	$(Q)rm -rf .tmp_versions Module.symvers modules.order
+	@echo "Clean complete."
+
+# Installation target
+install:
+	$(Q)make -C $(KDIR) M=$(PWD) modules_install
+
+# Help target
+help:
+	@echo "SLM Kernel Module Build Targets:"
+	@echo "  all         - Build all modules (default)"
+	@echo "  clean       - Clean build artifacts"
+	@echo "  install     - Install modules to system"
+	@echo "  help        - Show this help message"
+	@echo ""
+	@echo "Environment Variables:"
+	@echo "  KDIR        - Kernel build directory (default: /lib/modules/\$$(uname -r)/build)"
+	@echo "  KBUILD_VERBOSE - Enable verbose build (0 or 1)"
+	@echo ""
+	@echo "Examples:"
+	@echo "  make                    # Build with default kernel"
+	@echo "  KDIR=/path/to/kbuild make  # Build with specific kernel"
+	@echo "  make clean              # Clean build"
